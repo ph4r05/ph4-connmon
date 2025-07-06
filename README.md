@@ -11,8 +11,8 @@ This monitoring tool can periodically tests health of the SSH tunnels and notifi
 
 - pip-install this package `pip install -U ph4-connmon`
 - Configure `config.json` according to [assets/config-example.json](assets/config-example.json)
-- Configure notification channels, either 
-  - [Telegram bot](https://www.teleme.io/articles/create_your_own_telegram_bot?hl=en) 
+- Configure notification channels, either
+  - [Telegram bot](https://www.teleme.io/articles/create_your_own_telegram_bot?hl=en)
   - or Email sender (e.g., [Gmail](https://www.lifewire.com/get-a-password-to-access-gmail-by-pop-imap-2-1171882)) or both
 - Run `assets/install.sh` to install `ph4connmon.service` systemd service
 - Run `systemctl start ph4connmon.service`
@@ -32,3 +32,22 @@ If email user is empty, email notifier is not use. Likewise, if bot API key is e
 
 ## Dependencies
 This project uses monitoring tool library https://github.com/ph4r05/ph4-monitlib
+
+## Development
+
+Install pre-commit hooks defined by `.pre-commit-config.yaml`
+
+```shell
+pip3 install -U pre-commit
+pre-commit install
+```
+
+Auto fix
+```shell
+pre-commit run --all-files
+```
+
+Plugin version update
+```shell
+pre-commit autoupdate
+```
