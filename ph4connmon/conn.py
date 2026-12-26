@@ -29,6 +29,8 @@ from ph4runner import install_sarge_filter, try_fnc
 from telegram import Update
 from telegram.ext import CommandHandler, ContextTypes
 
+from ph4connmon.openvpn import is_openvpn_answering
+
 logger = logging.getLogger(__name__)
 coloredlogs.install(level=logging.INFO)
 # httpx logs each request URL at INFO, and the Telegram URL contains the bot token
@@ -72,6 +74,7 @@ class ConnectionMonit:
         self.mute_email = Mute()
         self.mute_telegram = Mute()
         self.flap_filter = FlapFilter()
+        self.check_cache = {}  # results of connections with a check interval
 
     def argparser(self):
         parser = argparse.ArgumentParser(description="Tunnel monitoring")
@@ -402,6 +405,11 @@ class ConnectionMonit:
     def conn_key(conn):
         return f'{conn["name"]} @ {conn["host"]}:{conn["port"]}'
 
+    @staticmethod
+    def is_reported(conn):
+        """False for connections that are only shown in the messages, their changes do not send any"""
+        return defvalkey(conn, "report", True) is not False
+
     def on_new_conn_state(self, r):
         t = time.time()
         report = self.gen_report(r)
@@ -429,7 +437,7 @@ class ConnectionMonit:
         # Each connection is filtered separately, so that a flapping one does not hide a failure of another one
         do_report = False
         notes = []
-        for conn in r["connections"]:
+        for conn in filter(self.is_reported, r["connections"]):
             key = self.conn_key(conn)
             changes = self.flap_filter.change_count(key)
             event = self.flap_filter.update(key, self.gen_conn_report(conn), t)
@@ -490,13 +498,29 @@ class ConnectionMonit:
                 continue
 
             conn_obj = r["connections"][idx]
+            conn_key = self.conn_key(conn)
+            interval = defvalkey(conn, "interval", 0 if self.is_reported(conn) else 60)
+            cached = defvalkey(self.check_cache, conn_key)
+            if cached and time.time() - cached[0] < interval:
+                conn_obj["check_res"] = cached[1]
+                continue
+
             conn_obj["check_res"] = {}
+            self.check_cache[conn_key] = (time.time(), conn_obj["check_res"])
             check_res = conn_obj["check_res"]
 
             host, port, _, app = conn["host"], conn["port"], conn["name"], conn["app"]
             is_local = host in ["127.0.0.1", "localhost", "::", ""]
 
             try:
+                if app == "openvpn":
+                    t = time.time()
+                    check_res["open"] = is_openvpn_answering(host, port, timeout=self.conn_timeout)
+                    check_res["app"] = check_res["open"]
+                    check_res["check_time"] = time.time() - t
+                    r["check_pass"] = r["check_pass"] and check_res["open"]
+                    continue
+
                 if is_local:
                     listen_conn = is_port_listening(port)
                     check_res["local_listen"] = listen_conn is not None
@@ -542,7 +566,16 @@ class ConnectionMonit:
         return r
 
     def gen_report(self, status, extended=False):
-        return "\n".join(self.gen_conn_report(conn, extended) for conn in status["connections"])
+        """The extended report shows also connections that are not reported, the basic one is used to detect changes"""
+        lines = [self.gen_conn_report(conn, extended) for conn in status["connections"] if self.is_reported(conn)]
+        others = [
+            f'{conn["name"]} {"connected" if defvalkey(conn["check_res"], "open", False) else "NOT connected"}'
+            for conn in status["connections"]
+            if not self.is_reported(conn)
+        ]
+        if extended and others:
+            lines.append(f'Not reported: {", ".join(others)}')
+        return "\n".join(lines)
 
     def gen_conn_report(self, conn, extended=False):
         host, port, name, ctype, app = conn["host"], conn["port"], conn["name"], conn["type"], conn["app"]

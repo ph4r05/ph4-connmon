@@ -11,6 +11,7 @@
   "watching_tunnels": [
     {"host": "127.0.0.1", "port": 1022, "name": "rpi-ssh", "type": "ssh", "app": "ssh"},
     {"host": "127.0.0.1", "port": 3022, "name": "nas-ssh", "type": "ssh", "app": "ssh"},
-    {"host": "127.0.0.1", "port": 2001, "name": "nas-web", "type": "ssh", "app": "https"}
+    {"host": "127.0.0.1", "port": 2001, "name": "nas-web", "type": "ssh", "app": "https"},
+    {"host": "127.0.0.1", "port": 2194, "name": "home-vpn", "type": "ssh", "app": "openvpn", "report": false}
   ]
 }

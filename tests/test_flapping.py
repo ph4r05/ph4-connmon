@@ -61,6 +61,29 @@ def test_flapping_tunnel_is_silenced_but_others_are_reported(monit):
     assert monit.emails == monit.sent
 
 
+def test_connection_without_report_is_only_shown(monit):
+    def check_both(a, vpn):
+        monit.clock += 60
+        base = {"host": "h", "port": 1, "type": "ssh", "app": "ssh"}
+        monit.on_new_conn_state(
+            {
+                "connections": [
+                    {**base, "name": "a", "check_res": {"open": a}},
+                    {**base, "name": "vpn", "report": False, "check_res": {"open": vpn}},
+                ]
+            }
+        )
+
+    check_both(a=True, vpn=True)
+    check_both(a=True, vpn=False)
+    assert len(monit.sent) == 1
+    assert monit.sent[0].endswith("Not reported: vpn connected")
+
+    check_both(a=False, vpn=False)
+    assert len(monit.sent) == 2
+    assert monit.sent[1].endswith("Not reported: vpn NOT connected")
+
+
 def test_mute_does_not_stop_emails(monit):
     monit.mute_telegram.mute("10m")
     check(monit, a=True)

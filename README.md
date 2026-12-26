@@ -23,6 +23,19 @@ A connection with more than 5 changes in an hour is reported as flapping once. F
 connection keeps one state for 15 minutes. Then its final state is reported. Other connections are reported as usual.
 Optional config: `"flap_max_changes": 5`, `"flap_settle_minutes": 15`.
 
+## Connections shown without alerts
+
+`"report": false` in the config of a connection: its state is a part of each message and of `/status`, but its changes do not
+send any message or email. It is checked once in 60 seconds, change it with `"interval": <seconds>`.
+
+```
+Not reported: home-vpn connected, office-vpn NOT connected
+```
+
+`"app": "openvpn"` checks an OpenVPN server that uses TCP, without logging in. It verifies that OpenVPN itself reacts, since an
+open port of an SSH tunnel does not say that the service behind it runs. Each check leaves a line or two in the log of the
+OpenVPN server, such as `TLS Error: cannot locate HMAC in incoming packet`.
+
 ## Update
 
 `tools/deploy.sh <ssh-host>` installs this checkout and `ph4-monitlib` next to it on a host that already runs the service.
