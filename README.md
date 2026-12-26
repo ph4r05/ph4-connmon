@@ -28,6 +28,10 @@ Optional config: `"flap_max_changes": 5`, `"flap_settle_minutes": 15`.
 `tools/deploy.sh <ssh-host>` installs this checkout and `ph4-monitlib` next to it on a host that already runs the service.
 It makes a backup, waits until the Telegram bot starts and prints the rollback command.
 
+An OS upgrade can leave the packages behind with the old Python, the service then restarts in a loop with
+`ModuleNotFoundError`. The script repairs that: it moves the service to its own environment, `/opt/ph4connmon`.
+On Debian and Ubuntu it needs `python3-venv`.
+
 ## Notification examples
 
 ```
@@ -36,10 +40,32 @@ nas-web @ 127.0.0.1:2001 - https over ssh, open: True (0x), app: True, 0.02s
 rpi-ssh @ 127.0.0.1:1022 - ssh over ssh, open: True (0x), app: SSH-2.0-OpenSSH_8.2, 0.03s, 2.19 s old
 ```
 
-Telegram bot supports also several commands, e.g., `/status` and `/full_status`, to which it responds with current state. You can manually request status information and to check that system is responsive.
-
-Note that Email notifier sends only state changes, while Telegram notifier sends also regular state updates when UPS is running on the battery.
+A message is sent when a connection changes. It lists the state of all connections.
 If email user is empty, email notifier is not use. Likewise, if bot API key is empty, telegram is not used.
+
+## Usage
+
+Send `/help` message to the Telegram bot
+
+```
+Help:
+/start - register
+/stop - deregister
+/help - this list
+/status - brief status
+/full_status - full status
+/log - log of latest events
+/noemail - disable email reporting
+/doemail - enable email reporting
+/mute_email <time> - mute email notifications, e.g. for 30s, 10m, 2h or 1d
+/unmute_email - unmute email notifications
+/mute_tel <time> - mute telegram notifications
+/unmute_tel - unmute telegram notifications
+/restart - restart the monitor
+```
+
+If the bot cannot start, e.g., the network is not up yet, it keeps trying. Notifications from that time are not sent
+later, use `/status` to see the current state.
 
 ## Dependencies
 This project uses monitoring tool library https://github.com/ph4r05/ph4-monitlib
