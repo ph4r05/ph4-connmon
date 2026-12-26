@@ -17,6 +17,12 @@ This monitoring tool can periodically tests health of the SSH tunnels and notifi
 - Run `assets/install.sh` to install `ph4connmon.service` systemd service
 - Run `systemctl start ph4connmon.service`
 
+## Flapping connections
+
+A connection with more than 5 changes in an hour is reported as flapping once. Further changes are only logged, until the
+connection keeps one state for 15 minutes. Then its final state is reported. Other connections are reported as usual.
+Optional config: `"flap_max_changes": 5`, `"flap_settle_minutes": 15`.
+
 ## Update
 
 `tools/deploy.sh <ssh-host>` installs this checkout and `ph4-monitlib` next to it on a host that already runs the service.

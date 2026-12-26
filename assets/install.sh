@@ -16,6 +16,8 @@ touch /var/log/ph4connmon.json
 chown tunnel:tunnel /var/log/ph4connmon.json
 
 cp ph4connmon.service /etc/systemd/system/ph4connmon.service
+cp ph4connmon.logrotate /etc/logrotate.d/ph4connmon
+chmod 0644 /etc/logrotate.d/ph4connmon
 systemctl daemon-reload
 
 set +ex

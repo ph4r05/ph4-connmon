@@ -18,7 +18,7 @@ from typing import List
 
 import coloredlogs
 from ph4monitlib import coalesce, defvalkey, jsonpath
-from ph4monitlib.flaky import FlakinessDetector
+from ph4monitlib.flaky import FlapFilter
 from ph4monitlib.mute import Mute
 from ph4monitlib.net import is_port_listening, test_port_open
 from ph4monitlib.notif import NotifyEmail
@@ -71,7 +71,7 @@ class ConnectionMonit:
 
         self.mute_email = Mute()
         self.mute_telegram = Mute()
-        self.flakiness_detector = FlakinessDetector(history_seconds=60 * 60, max_flips=5)
+        self.flap_filter = FlapFilter()
 
     def argparser(self):
         parser = argparse.ArgumentParser(description="Tunnel monitoring")
@@ -124,6 +124,8 @@ class ConnectionMonit:
             self.notifier_email.user = jsonpath("$.email_user", self.config, True)
             self.notifier_email.passwd = jsonpath("$.email_pass", self.config, True)
             self.watching_connections = jsonpath("$.watching_tunnels", self.config, True) or []
+            self.flap_filter.max_changes = coalesce(jsonpath("$.flap_max_changes", self.config, True), 5)
+            self.flap_filter.settle = 60 * coalesce(jsonpath("$.flap_settle_minutes", self.config, True), 15)
 
         except Exception as e:
             logger.error("Could not load config %s at %s" % (e, self.args.config), exc_info=e)
@@ -214,7 +216,7 @@ class ConnectionMonit:
                     self.status_thread_last_check = t
                     self.last_con_status["meta.time_check"] = t
                     self.last_con_status["meta.dt_check"] = datetime.now().strftime("%Y-%m-%d, %H:%M:%S")
-                    try_fnc(lambda: self.on_new_conn_state(self.last_con_status))
+                    self.on_new_conn_state(self.last_con_status)
 
                 except Exception as e:
                     logger.error(f"Status thread exception: {e}", exc_info=e)
@@ -250,7 +252,7 @@ class ConnectionMonit:
             self.main_loop = asyncio.new_event_loop()
             logger.info(f"Created new runloop {self.main_loop}")
 
-        self.main_loop.set_debug(True)
+        self.main_loop.set_debug(bool(self.args.debug))
         try:
             self.main_loop.run_until_complete(self.main_async())
         finally:
@@ -396,23 +398,22 @@ class ConnectionMonit:
 
         self.event_log_deque.append({"time": time_now, "time_fmt": time_fmt, "mtype": mtype, "msg": msg})
 
+    @staticmethod
+    def conn_key(conn):
+        return f'{conn["name"]} @ {conn["host"]}:{conn["port"]}'
+
     def on_new_conn_state(self, r):
         t = time.time()
         report = self.gen_report(r)
-        report_extended = self.gen_report(r, extended=True)
-
-        is_flaky = False
-        do_report = False
-        in_state_report = False
 
         if self.last_conn_report_txt != report:
+            report_extended = self.gen_report(r, extended=True)
             old_state_change = self.last_conn_status_change
             logger.info(
                 f"Detected conn change detected, last state change: {t - old_state_change}, report: \n{report_extended}"
             )
             self.last_conn_report_txt = report
             self.last_conn_status_change = t
-            do_report = True
 
             msg = f'Conn state report [age={"%.2f" % (t - self.time_last_report)}]: \n{report_extended}'
             self.add_log(msg, mtype="conn-change")
@@ -425,26 +426,40 @@ class ConnectionMonit:
                 }
             )
 
-            is_flaky, flaky_change = self.flakiness_detector.on_state_change(new_state=report)
-            if is_flaky:
-                logger.warning(f"Connection state is flaky: {report_extended}")
+        # Each connection is filtered separately, so that a flapping one does not hide a failure of another one
+        do_report = False
+        notes = []
+        for conn in r["connections"]:
+            key = self.conn_key(conn)
+            changes = self.flap_filter.change_count(key)
+            event = self.flap_filter.update(key, self.gen_conn_report(conn), t)
+            if event is None:
+                continue
 
-        # if self.is_on_bat:
-        #     t_diff = t - self.last_bat_report
-        #     is_fast = self.last_bat_report == 0 or t_diff < 5 * 60
-        #     in_state_report = (is_fast and t_diff >= self.report_interval_fast) or \
-        #                       (not is_fast and t_diff >= self.report_interval_slow)
+            do_report = True
+            is_open = defvalkey(conn["check_res"], "open", False)
+            if event == FlapFilter.FLAPPING:
+                notes.append(
+                    f"FLAPPING: {key}, {self.flap_filter.change_count(key)} changes in the last hour. "
+                    f"No more messages about it until it is stable for {self.flap_filter.settle / 60:g} min."
+                )
+            elif event == FlapFilter.SETTLED:
+                notes.append(f'STABLE AGAIN: {key}, {"open" if is_open else "NOT open"} after {changes} changes.')
 
-        if do_report or in_state_report:
-            t_diff = t - self.last_conn_status_change
-            txt_msg = f'Conn state report [age={"%.2f" % t_diff}]: \n{report_extended}, {is_flaky=}'
+        if not do_report:
+            return
 
-            if not self.mute_telegram.is_muted():
-                self.send_telegram_notif_on_main(txt_msg)
+        for note in notes:
+            logger.warning(note)
+        # Generated here, after the filter has decided which connections are flapping
+        report_txt = "\n".join(notes + [self.gen_report(r, extended=True)])
+        txt_msg = f'Conn state report [age={"%.2f" % (t - self.last_conn_status_change)}]: \n{report_txt}'
 
-            if do_report and self.do_email_reports and not is_flaky:
-                self.notify_via_email_async(txt_msg, f'Conn change {datetime.now().strftime("%Y-%m-%d, %H:%M:%S")}')
-            self.time_last_report = t
+        if not self.mute_telegram.is_muted():
+            self.send_telegram_notif_on_main(txt_msg)
+        if self.do_email_reports:
+            self.notify_via_email_async(txt_msg, f'Conn change {datetime.now().strftime("%Y-%m-%d, %H:%M:%S")}')
+        self.time_last_report = t
 
     def notify_via_email_async(self, txt_message: str, subject: str):
         self.worker.enqueue(lambda: self.notify_via_email(txt_message, subject))
@@ -527,20 +542,20 @@ class ConnectionMonit:
         return r
 
     def gen_report(self, status, extended=False):
-        conns = status["connections"]
-        acc = []
-        for conn in conns:
-            host, port, name, ctype, app = conn["host"], conn["port"], conn["name"], conn["type"], conn["app"]
-            check_res = conn["check_res"]
-            attempts = f' ({defvalkey(check_res, "attempts", "-")}x)' if extended else ""
-            elapsed = f', {"%.2f" % defvalkey(check_res, "check_time", 0)}s' if extended else ""
+        return "\n".join(self.gen_conn_report(conn, extended) for conn in status["connections"])
 
-            acc.append(
-                f"{name} @ {host}:{port} - {app} over {ctype}, "
-                f'open: {defvalkey(check_res, "open", False)}{attempts}, '
-                f'app: {defvalkey(check_res, "app", "?")}{elapsed}'
-            )
-        return "\n".join(acc)
+    def gen_conn_report(self, conn, extended=False):
+        host, port, name, ctype, app = conn["host"], conn["port"], conn["name"], conn["type"], conn["app"]
+        check_res = conn["check_res"]
+        attempts = f' ({defvalkey(check_res, "attempts", "-")}x)' if extended else ""
+        elapsed = f', {"%.2f" % defvalkey(check_res, "check_time", 0)}s' if extended else ""
+        flapping = ", FLAPPING" if extended and self.flap_filter.is_flapping(self.conn_key(conn)) else ""
+
+        return (
+            f"{name} @ {host}:{port} - {app} over {ctype}, "
+            f'open: {defvalkey(check_res, "open", False)}{attempts}, '
+            f'app: {defvalkey(check_res, "app", "?")}{elapsed}{flapping}'
+        )
 
     def add_log_rec(self, rec):
         time_fmt = datetime.now().strftime("%Y-%m-%d, %H:%M:%S")
