@@ -17,6 +17,11 @@ This monitoring tool can periodically tests health of the SSH tunnels and notifi
 - Run `assets/install.sh` to install `ph4connmon.service` systemd service
 - Run `systemctl start ph4connmon.service`
 
+## Update
+
+`tools/deploy.sh <ssh-host>` installs this checkout and `ph4-monitlib` next to it on a host that already runs the service.
+It makes a backup, waits until the Telegram bot starts and prints the rollback command.
+
 ## Notification examples
 
 ```

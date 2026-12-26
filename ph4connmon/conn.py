@@ -31,6 +31,8 @@ from telegram.ext import CommandHandler, ContextTypes
 
 logger = logging.getLogger(__name__)
 coloredlogs.install(level=logging.INFO)
+# httpx logs each request URL at INFO, and the Telegram URL contains the bot token
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 class ConnectionMonit:
@@ -146,18 +148,20 @@ class ConnectionMonit:
 
     def init_bot(self):
         self.notifier_telegram.init_bot()
-        self.notifier_telegram.help_commands += [
-            "/status - brief status",
-            "/full_status - full status",
-            "/log - log",
-            "/noemail",
-            "/doemail",
-            "/mute_email time- mute email notifications",
-            "/unmute_email - unmute email notifications",
-            "/mute_tel time - mute telegram notifications",
-            "/unmute_tel - unmute telegram notifications",
-            "/restart - restart the bot",
-        ]
+        self.notifier_telegram.add_help_commands(
+            [
+                "/status - brief status",
+                "/full_status - full status",
+                "/log - log of latest events",
+                "/noemail - disable email reporting",
+                "/doemail - enable email reporting",
+                "/mute_email <time> - mute email notifications, e.g. for 30s, 10m, 2h or 1d",
+                "/unmute_email - unmute email notifications",
+                "/mute_tel <time> - mute telegram notifications",
+                "/unmute_tel - unmute telegram notifications",
+                "/restart - restart the monitor",
+            ]
+        )
 
         status_handler = CommandHandler("status", self.bot_cmd_status)
         full_status_handler = CommandHandler("full_status", self.bot_cmd_full_status)
@@ -247,8 +251,12 @@ class ConnectionMonit:
             logger.info(f"Created new runloop {self.main_loop}")
 
         self.main_loop.set_debug(True)
-        self.main_loop.run_until_complete(self.main_async())
-        self.is_running = False
+        try:
+            self.main_loop.run_until_complete(self.main_async())
+        finally:
+            # Non-daemon threads check this flag. If it stays set after a crash, the process hangs around without
+            # the Telegram bot and systemd never restarts it.
+            self.is_running = False
 
     async def main_async(self):
         logger.info("Async main started")
@@ -257,11 +265,7 @@ class ConnectionMonit:
             self.start_worker_thread()
             self.start_status_thread()
 
-            try:
-                await self.start_bot_async()
-            except Exception as e:
-                self.notifier_telegram.disabled = True
-                logger.error(f"Could not start telegram bot: {e}")
+            await self.notifier_telegram.start_with_retry(self.start_bot_async)
 
             if self.start_error:
                 logger.error(f"Cannot continue, start error: {self.start_error}")
@@ -278,6 +282,10 @@ class ConnectionMonit:
     async def bot_cmd_status(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         async with self.notifier_telegram.handler_helper("status", update, context) as hlp:
             if not hlp.auth_ok:
+                return
+
+            if not self.last_con_status:
+                await hlp.reply_msg("No status yet, the first check is still running")
                 return
 
             r = self.gen_report(self.last_con_status, extended=True)
@@ -308,7 +316,7 @@ class ConnectionMonit:
                 return
 
             last_log = list(reversed(list(itertools.islice(reversed(self.event_log_deque), self.log_report_len))))
-            last_log_arr = [f" - {_txt_log(x)}" % x for x in last_log]
+            last_log_arr = [f" - {_txt_log(x)}" for x in last_log]
             last_log_txt = "\n".join(last_log_arr)
             log_msg = f"Last {self.log_report_len} log reports: \n{last_log_txt}"
             await hlp.reply_msg(log_msg)
@@ -334,16 +342,7 @@ class ConnectionMonit:
             if not hlp.auth_ok:
                 return
 
-            try:
-                if update.message is None:
-                    return
-                msg = update.message.text or ""
-                cmd_rest = msg.split(" ", 1)
-                self.mute_email.mute(cmd_rest[1])
-                await hlp.reply_msg(f"OK: {cmd_rest}")
-
-            except Exception as e:
-                await hlp.reply_msg(f"Fail: {e}")
+            await hlp.cmd_mute(self.mute_email, "email notifications")
 
     async def bot_cmd_unmute_email(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         async with self.notifier_telegram.handler_helper("unmute_email", update, context) as hlp:
@@ -358,16 +357,7 @@ class ConnectionMonit:
             if not hlp.auth_ok:
                 return
 
-            try:
-                if update.message is None:
-                    return
-                msg = update.message.text or ""
-                cmd_rest = msg.split(" ", 1)
-                self.mute_telegram.mute(cmd_rest[1])
-                await hlp.reply_msg(f"OK: {cmd_rest}")
-
-            except Exception as e:
-                await hlp.reply_msg(f"Fail: {e}")
+            await hlp.cmd_mute(self.mute_telegram, "telegram notifications")
 
     async def bot_cmd_unmute_telegram(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         async with self.notifier_telegram.handler_helper("unmute_tel", update, context) as hlp:
