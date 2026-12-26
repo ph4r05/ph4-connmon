@@ -64,8 +64,8 @@ if (cd / && "$PY" -c "import ph4connmon.conn" 2>/dev/null); then
   ROLLBACK="sudo $PY -m pip uninstall ${PIP_ARGS[*]} -q -y ph4-connmon ph4-monitlib; sudo tar xzPf $BAK && sudo systemctl restart ph4connmon"
   echo "[+] backup: $BAK"
 
-  # --no-deps: only these two packages change
-  "$PY" -m pip install "${PIP_ARGS[@]}" --quiet --no-deps --force-reinstall ./ph4monitlib ./ph4connmon || fail "pip install failed"
+  # Local folders are always reinstalled, other packages change only if setup.py needs a newer version
+  "$PY" -m pip install "${PIP_ARGS[@]}" --quiet ./ph4monitlib ./ph4connmon || fail "pip install failed"
   (cd / && "$PY" -c 'import ph4connmon.conn, ph4monitlib.tbot as t; t.TelegramBot.start_with_retry') ||
     fail "new code is not active in $SITE"
 else
