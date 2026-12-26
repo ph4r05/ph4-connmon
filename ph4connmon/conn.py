@@ -516,6 +516,7 @@ class ConnectionMonit:
                 if app == "openvpn":
                     t = time.time()
                     check_res["open"] = is_openvpn_answering(host, port, timeout=self.conn_timeout)
+                    check_res["attempts"] = 0
                     check_res["app"] = check_res["open"]
                     check_res["check_time"] = time.time() - t
                     r["check_pass"] = r["check_pass"] and check_res["open"]
@@ -566,28 +567,24 @@ class ConnectionMonit:
         return r
 
     def gen_report(self, status, extended=False):
-        """The extended report shows also connections that are not reported, the basic one is used to detect changes"""
-        lines = [self.gen_conn_report(conn, extended) for conn in status["connections"] if self.is_reported(conn)]
-        others = [
-            f'{conn["name"]} {"connected" if defvalkey(conn["check_res"], "open", False) else "NOT connected"}'
-            for conn in status["connections"]
-            if not self.is_reported(conn)
-        ]
-        if extended and others:
-            lines.append(f'Not reported: {", ".join(others)}')
-        return "\n".join(lines)
+        """The extended report shows also optional connections, the basic one is used to detect changes"""
+        conns = [conn for conn in status["connections"] if self.is_reported(conn)]
+        if extended:
+            conns += [conn for conn in status["connections"] if not self.is_reported(conn)]
+        return "\n".join(self.gen_conn_report(conn, extended) for conn in conns)
 
     def gen_conn_report(self, conn, extended=False):
         host, port, name, ctype, app = conn["host"], conn["port"], conn["name"], conn["type"], conn["app"]
         check_res = conn["check_res"]
         attempts = f' ({defvalkey(check_res, "attempts", "-")}x)' if extended else ""
         elapsed = f', {"%.2f" % defvalkey(check_res, "check_time", 0)}s' if extended else ""
+        optional = "" if self.is_reported(conn) else ", optional"
         flapping = ", FLAPPING" if extended and self.flap_filter.is_flapping(self.conn_key(conn)) else ""
 
         return (
             f"{name} @ {host}:{port} - {app} over {ctype}, "
             f'open: {defvalkey(check_res, "open", False)}{attempts}, '
-            f'app: {defvalkey(check_res, "app", "?")}{elapsed}{flapping}'
+            f'app: {defvalkey(check_res, "app", "?")}{elapsed}{optional}{flapping}'
         )
 
     def add_log_rec(self, rec):

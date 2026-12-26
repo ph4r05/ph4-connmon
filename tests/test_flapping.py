@@ -77,11 +77,17 @@ def test_connection_without_report_is_only_shown(monit):
     check_both(a=True, vpn=True)
     check_both(a=True, vpn=False)
     assert len(monit.sent) == 1
-    assert monit.sent[0].endswith("Not reported: vpn connected")
+    lines = monit.sent[0].splitlines()[1:]
+    assert lines[0].startswith("a @") and "optional" not in lines[0]
+    assert lines[1].startswith("vpn @") and "open: True" in lines[1] and lines[1].endswith("optional")
+
+    for i in range(20):  # flapping of an optional connection is silent
+        check_both(a=True, vpn=i % 2 == 0)
+    assert len(monit.sent) == 1
 
     check_both(a=False, vpn=False)
     assert len(monit.sent) == 2
-    assert monit.sent[1].endswith("Not reported: vpn NOT connected")
+    assert "open: False" in monit.sent[1].splitlines()[-1]
 
 
 def test_mute_does_not_stop_emails(monit):

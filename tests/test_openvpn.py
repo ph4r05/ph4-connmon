@@ -74,6 +74,8 @@ def test_check_interval(serve):
     ]
     for _ in range(3):
         status = monit.check_connections_state()
-        assert monit.gen_report(status, extended=True) == "Not reported: vpn connected"
+        report = monit.gen_report(status, extended=True)
+        assert report.startswith(f"vpn @ 127.0.0.1:{port} - openvpn over ssh, open: True (0x), app: True, ")
+        assert report.endswith("s, optional")
         assert monit.gen_report(status) == ""
     assert len(count) == 1
