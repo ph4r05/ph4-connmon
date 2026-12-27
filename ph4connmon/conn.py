@@ -5,7 +5,6 @@ import argparse
 import asyncio
 import collections
 import copy
-import itertools
 import json
 import logging
 import os
@@ -30,6 +29,7 @@ from telegram import Update
 from telegram.ext import CommandHandler, ContextTypes
 
 from ph4connmon.openvpn import is_openvpn_answering
+from ph4connmon.report import change_line, full_report
 
 logger = logging.getLogger(__name__)
 coloredlogs.install(level=logging.INFO)
@@ -74,6 +74,7 @@ class ConnectionMonit:
         self.mute_email = Mute()
         self.mute_telegram = Mute()
         self.flap_filter = FlapFilter()
+        self.conn_states = {}  # last state of each connection
         self.check_cache = {}  # results of connections with a check interval
 
     def argparser(self):
@@ -293,10 +294,11 @@ class ConnectionMonit:
                 await hlp.reply_msg("No status yet, the first check is still running")
                 return
 
-            r = self.gen_report(self.last_con_status, extended=True)
+            r = self.gen_message(self.last_con_status)
             status_age = time.time() - self.last_con_status_time
             logger.info(f"Sending status response with age {status_age} s: \n{r}")
-            await hlp.reply_msg(f"Status: {r}, {'%.2f' % status_age} s old")
+            age_icon = "⚠️ " if status_age > 60 else ""
+            await hlp.reply_msg(f"{r}\n\n{age_icon}Checked {status_age:.0f} s ago")
 
     async def bot_cmd_full_status(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         async with self.notifier_telegram.handler_helper("full_status", update, context) as hlp:
@@ -309,22 +311,13 @@ class ConnectionMonit:
             await hlp.reply_msg(f"Status: {json.dumps(r, indent=2)}, {'%.2f' % status_age} s old")
 
     async def bot_cmd_log(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
-        def _txt_log(r):
-            if isinstance(r["msg"], str):
-                rr = dict(r)
-                del rr["msg"]
-                return f'{json.dumps(rr, indent=2)}, msg: {r["msg"]}'
-            return json.dumps(r, indent=2)
-
         async with self.notifier_telegram.handler_helper("log", update, context) as hlp:
             if not hlp.auth_ok:
                 return
 
-            last_log = list(reversed(list(itertools.islice(reversed(self.event_log_deque), self.log_report_len))))
-            last_log_arr = [f" - {_txt_log(x)}" for x in last_log]
-            last_log_txt = "\n".join(last_log_arr)
-            log_msg = f"Last {self.log_report_len} log reports: \n{last_log_txt}"
-            await hlp.reply_msg(log_msg)
+            last_log = list(self.event_log_deque)[-self.log_report_len :]
+            lines = [f'{x["time_fmt"]}\n{x["msg"]}' for x in last_log]
+            await hlp.reply_msg("\n\n".join(["📋 Latest events:" if lines else "📋 No events yet"] + lines))
 
     async def bot_cmd_noemail(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         async with self.notifier_telegram.handler_helper("noemail", update, context) as hlp:
@@ -423,8 +416,6 @@ class ConnectionMonit:
             self.last_conn_report_txt = report
             self.last_conn_status_change = t
 
-            msg = f'Conn state report [age={"%.2f" % (t - self.time_last_report)}]: \n{report_extended}'
-            self.add_log(msg, mtype="conn-change")
             self.add_log_rec(
                 {
                     "evt": "con-event",
@@ -440,28 +431,33 @@ class ConnectionMonit:
         for conn in filter(self.is_reported, r["connections"]):
             key = self.conn_key(conn)
             changes = self.flap_filter.change_count(key)
-            event = self.flap_filter.update(key, self.gen_conn_report(conn), t)
+            state = self.gen_conn_report(conn)
+            old_state = defvalkey(self.conn_states, key)
+            if state != old_state:
+                self.conn_states[key] = state
+                self.add_log(change_line(conn), mtype="conn-change")  # flapping connections too
+            event = self.flap_filter.update(key, state, t)
             if event is None:
                 continue
 
             do_report = True
-            is_open = defvalkey(conn["check_res"], "open", False)
-            if event == FlapFilter.FLAPPING:
+            if event == FlapFilter.CHANGED and old_state is not None:  # no headline for the first state after the start
+                notes.append(change_line(conn))
+            elif event == FlapFilter.FLAPPING:
                 notes.append(
-                    f"FLAPPING: {key}, {self.flap_filter.change_count(key)} changes in the last hour. "
+                    f'🔁 {conn["name"]} is FLAPPING, {self.flap_filter.change_count(key)} changes in the last hour. '
                     f"No more messages about it until it is stable for {self.flap_filter.settle / 60:g} min."
                 )
             elif event == FlapFilter.SETTLED:
-                notes.append(f'STABLE AGAIN: {key}, {"open" if is_open else "NOT open"} after {changes} changes.')
+                notes.append(f"{change_line(conn)}, STABLE AGAIN after {changes} changes")
 
         if not do_report:
             return
 
         for note in notes:
-            logger.warning(note)
+            logger.info(note)
         # Generated here, after the filter has decided which connections are flapping
-        report_txt = "\n".join(notes + [self.gen_report(r, extended=True)])
-        txt_msg = f'Conn state report [age={"%.2f" % (t - self.last_conn_status_change)}]: \n{report_txt}'
+        txt_msg = self.gen_message(r, notes)
 
         if not self.mute_telegram.is_muted():
             self.send_telegram_notif_on_main(txt_msg)
@@ -552,8 +548,8 @@ class ConnectionMonit:
                     check_res["app"] = ssh_header
 
                 if is_open and is_http:
-                    http_resp = try_fnc(lambda open_data=open_data: str(open_data.decode().strip())[:50])
-                    check_res["app"] = try_fnc(http_resp.startswith("HTTP"))
+                    # https: the plain request gets either an HTTP error or a TLS alert, both mean that the server answers
+                    check_res["app"] = bool(open_data) and open_data.startswith((b"HTTP", b"\x15\x03"))
 
                 if not is_open[0]:
                     r["check_pass"] = False
@@ -565,6 +561,15 @@ class ConnectionMonit:
                 r["check_pass"] = False
 
         return r
+
+    def gen_message(self, status, headlines=None):
+        conns = status["connections"]
+        return full_report(
+            [conn for conn in conns if self.is_reported(conn)],
+            [conn for conn in conns if not self.is_reported(conn)],
+            lambda conn: self.flap_filter.is_flapping(self.conn_key(conn)),
+            headlines,
+        )
 
     def gen_report(self, status, extended=False):
         """The extended report shows also optional connections, the basic one is used to detect changes"""

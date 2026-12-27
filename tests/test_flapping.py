@@ -30,7 +30,7 @@ def check(monit, after=60, **is_open):
                     "port": 1,
                     "type": "ssh",
                     "app": "ssh",
-                    "check_res": {"open": x, "attempts": 0},
+                    "check_res": {"open": x, "app": x},
                 }
                 for n, x in is_open.items()
             ]
@@ -42,7 +42,7 @@ def test_flapping_tunnel_is_silenced_but_others_are_reported(monit):
     for i in range(7):
         check(monit, a=i % 2 == 0, b=True)
     assert len(monit.sent) == 7
-    assert "FLAPPING: a @ h:1, 6 changes" in monit.sent[-1]
+    assert monit.sent[-1].startswith("🔁 a is FLAPPING, 6 changes")
 
     for i in range(20):
         check(monit, a=i % 2 == 1, b=True)
@@ -50,14 +50,18 @@ def test_flapping_tunnel_is_silenced_but_others_are_reported(monit):
 
     check(monit, a=True, b=False)  # real failure of the other tunnel
     assert len(monit.sent) == 8
-    lines = monit.sent[-1].splitlines()[1:]
-    assert lines[0].startswith("a @") and lines[0].endswith("FLAPPING")
-    assert lines[1].startswith("b @") and "open: False" in lines[1] and "FLAPPING" not in lines[1]
+    assert monit.sent[-1].splitlines() == [
+        "❌ b is DOWN",
+        "",
+        "✅ a - 0.00s (ssh h:1) 🔁 flapping",
+        "❌ b - DOWN (ssh h:1)",
+    ]
 
     check(monit, a=False, b=False)
     check(monit, after=900, a=False, b=False)
     assert len(monit.sent) == 9
-    assert "STABLE AGAIN: a @ h:1, NOT open after 2" in monit.sent[-1]
+    assert monit.sent[-1].startswith("❌ a is DOWN, STABLE AGAIN after 27 changes")
+    assert len(monit.event_log_deque) == 30  # silenced changes too
     assert monit.emails == monit.sent
 
 
@@ -68,8 +72,8 @@ def test_connection_without_report_is_only_shown(monit):
         monit.on_new_conn_state(
             {
                 "connections": [
-                    {**base, "name": "a", "check_res": {"open": a}},
-                    {**base, "name": "vpn", "report": False, "check_res": {"open": vpn}},
+                    {**base, "name": "a", "check_res": {"open": a, "app": a}},
+                    {**base, "name": "vpn", "report": False, "check_res": {"open": vpn, "app": vpn}},
                 ]
             }
         )
@@ -77,9 +81,14 @@ def test_connection_without_report_is_only_shown(monit):
     check_both(a=True, vpn=True)
     check_both(a=True, vpn=False)
     assert len(monit.sent) == 1
-    lines = monit.sent[0].splitlines()[1:]
-    assert lines[0].startswith("a @") and "optional" not in lines[0]
-    assert lines[1].startswith("vpn @") and "open: True" in lines[1] and lines[1].endswith("optional")
+    assert monit.sent[0].splitlines() == [
+        "✅ Connection OK",
+        "",
+        "✅ a - 0.00s (ssh h:1)",
+        "",
+        "Optional:",
+        "✅ vpn - 0.00s (ssh h:1)",
+    ]
 
     for i in range(20):  # flapping of an optional connection is silent
         check_both(a=True, vpn=i % 2 == 0)
@@ -87,7 +96,8 @@ def test_connection_without_report_is_only_shown(monit):
 
     check_both(a=False, vpn=False)
     assert len(monit.sent) == 2
-    assert "open: False" in monit.sent[1].splitlines()[-1]
+    assert monit.sent[1].startswith("❌ a is DOWN\n")
+    assert monit.sent[1].endswith("⚪ vpn - not connected (ssh h:1)")
 
 
 def test_mute_does_not_stop_emails(monit):

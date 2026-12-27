@@ -29,7 +29,7 @@ Optional config: `"flap_max_changes": 5`, `"flap_settle_minutes": 15`.
 send any message or email. It is checked once in 60 seconds, change it with `"interval": <seconds>`.
 
 ```
-home-vpn @ 127.0.0.1:2194 - openvpn over ssh, open: True (0x), app: True, 0.02s, optional
+✅ home-vpn - 1.02s (openvpn :2194)
 ```
 
 `"app": "openvpn"` checks an OpenVPN server that uses TCP, without logging in. It verifies that OpenVPN itself reacts, since an
@@ -48,10 +48,18 @@ On Debian and Ubuntu it needs `python3-venv`.
 ## Notification examples
 
 ```
-Status: nas-ssh @ 127.0.0.1:3022 - ssh over ssh, open: True (0x), app: SSH-2.0-OpenSSH_8.2, 0.12s
-nas-web @ 127.0.0.1:2001 - https over ssh, open: True (0x), app: True, 0.02s
-rpi-ssh @ 127.0.0.1:1022 - ssh over ssh, open: True (0x), app: SSH-2.0-OpenSSH_8.2, 0.03s, 2.19 s old
+❌ nas-ssh is DOWN
+
+❌ nas-ssh - DOWN (ssh :3022)
+✅ nas-web - 0.02s (https :2001)
+⚠️ rpi-ssh - tunnel is up, but ssh does not answer (ssh :1022)
+
+Optional:
+✅ home-vpn - 1.02s (openvpn :2194)
+⚪ office-vpn - not connected (openvpn :3194)
 ```
+
+🔁 marks a flapping connection. `/full_status` shows all details as JSON.
 
 A message is sent when a connection changes. It lists the state of all connections.
 If email user is empty, email notifier is not use. Likewise, if bot API key is empty, telegram is not used.
