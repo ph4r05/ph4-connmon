@@ -59,7 +59,20 @@ Optional:
 ⚪ office-vpn - not connected (openvpn :3194)
 ```
 
-🔁 marks a flapping connection. `/full_status` shows all details as JSON.
+🔁 marks a flapping connection. Emails contain also the details of all connections. Three levels of detail:
+
+| Command | Shows |
+|---|---|
+| `/status` | one line per connection |
+| `/details` | also versions of the services and why a connection does not work |
+| `/full_status` | all results of the checks as JSON |
+
+```
+✅ rpi-ssh - 0.02s (ssh :1022)
+    SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u10
+❌ nas-ssh - DOWN (ssh :3022)
+    no connection after 3 attempts, nothing listens on the port: the SSH tunnel is not connected
+```
 
 A message is sent when a connection changes. It lists the state of all connections.
 If email user is empty, email notifier is not use. Likewise, if bot API key is empty, telegram is not used.
@@ -74,7 +87,8 @@ Help:
 /stop - deregister
 /help - this list
 /status - brief status
-/full_status - full status
+/details - status with versions and reasons
+/full_status - all results of the checks as JSON
 /log - log of latest events
 /noemail - disable email reporting
 /doemail - enable email reporting

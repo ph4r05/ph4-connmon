@@ -4,7 +4,7 @@ import threading
 import pytest
 
 from ph4connmon.conn import ConnectionMonit
-from ph4connmon.report import conn_line, summary_line
+from ph4connmon.report import change_line, conn_line, conn_long_lines, summary_line
 
 
 def conn(name="nas", app="ssh", host="127.0.0.1", **check_res):
@@ -55,3 +55,18 @@ def test_web_check(reply, expected):
     check_res = monit.check_connections_state()["connections"][0]["check_res"]
     server.close()
     assert check_res["open"] and check_res["app"] is expected
+
+
+def test_long_lines():
+    assert conn_long_lines(UP) == "✅ nas - 0.00s (ssh :22)\n    SSH-2.0"
+    assert conn_long_lines(SILENT).endswith(
+        "\n    the port is open, but the target behind the tunnel is silent or down"
+    )
+    down = conn(open=False, attempts=3, local_listen=False)
+    assert "no connection after 3 attempts, nothing listens on the port" in conn_long_lines(down)
+    assert conn_long_lines(conn(app="https", open=True)).count("\n") == 1
+
+
+def test_change_of_version():
+    assert change_line(UP, "ok", "SSH-1.0") == "ℹ️ nas has a new version: SSH-2.0, before: SSH-1.0"
+    assert change_line(UP, "down", None) == "✅ nas is up"

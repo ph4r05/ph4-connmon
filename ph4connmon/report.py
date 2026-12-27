@@ -37,9 +37,32 @@ def conn_line(conn, optional=False, flapping=False):
     return f'{conn_icon(conn, optional)} {conn["name"]} - {detail} ({conn["app"]} {address}){suffix}'
 
 
-def change_line(conn):
+def conn_long_lines(conn, optional=False, flapping=False):
+    """The short line and what is known about the service, e.g., its version"""
+    check_res = conn["check_res"]
+    health = conn_health(conn)
+    app = defvalkey(check_res, "app")
+    if health == DOWN:
+        attempts = defvalkey(check_res, "attempts", 0)
+        info = f"no connection after {attempts} attempts" if attempts else "no connection"
+        if defvalkey(check_res, "local_listen") is False:
+            info += ", nothing listens on the port: the SSH tunnel is not connected"
+    elif health == NO_ANSWER:
+        info = "the port is open, but the target behind the tunnel is silent or down"
+    else:
+        info = app if isinstance(app, str) else f'{conn["app"]} answers' if app else "the port is open"
+    error = defvalkey(check_res, "test_status")
+    if error:
+        info += f", error: {error}"
+    return f"{conn_line(conn, optional, flapping)}\n    {info}"
+
+
+def change_line(conn, old_health=None, old_app=None):
     """One line about a connection that has just changed"""
-    verdict = {OK: "is up", NO_ANSWER: "does not answer, the tunnel is up", DOWN: "is DOWN"}[conn_health(conn)]
+    health, app = conn_health(conn), defvalkey(conn["check_res"], "app")
+    if health == OK and old_health == OK and old_app and old_app != app:
+        return f'ℹ️ {conn["name"]} has a new version: {app}, before: {old_app}'
+    verdict = {OK: "is up", NO_ANSWER: "does not answer, the tunnel is up", DOWN: "is DOWN"}[health]
     return f'{conn_icon(conn)} {conn["name"]} {verdict}'
 
 
@@ -52,9 +75,10 @@ def summary_line(conns):
     return f"{ICONS[worst]} {len(bad)} of {len(conns)} connections with a problem: {names}"
 
 
-def full_report(conns, optional, is_flapping, headlines=None):
+def full_report(conns, optional, is_flapping, headlines=None, detailed=False):
+    line = conn_long_lines if detailed else conn_line
     parts = ["\n".join(headlines or [summary_line(conns)])]
-    parts.append("\n".join(conn_line(conn, flapping=is_flapping(conn)) for conn in conns))
+    parts.append("\n".join(line(conn, flapping=is_flapping(conn)) for conn in conns))
     if optional:
-        parts.append("\n".join(["Optional:"] + [conn_line(conn, optional=True) for conn in optional]))
+        parts.append("\n".join(["Optional:"] + [line(conn, optional=True) for conn in optional]))
     return "\n\n".join(parts)

@@ -62,7 +62,8 @@ def test_flapping_tunnel_is_silenced_but_others_are_reported(monit):
     assert len(monit.sent) == 9
     assert monit.sent[-1].startswith("❌ a is DOWN, STABLE AGAIN after 27 changes")
     assert len(monit.event_log_deque) == 30  # silenced changes too
-    assert monit.emails == monit.sent
+    assert len(monit.emails) == len(monit.sent)
+    assert all(email.startswith(msg + "\n\n--- Details ---") for email, msg in zip(monit.emails, monit.sent))
 
 
 def test_connection_without_report_is_only_shown(monit):
