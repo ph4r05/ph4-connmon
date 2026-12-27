@@ -157,7 +157,7 @@ class ConnectionMonit:
         self.notifier_telegram.add_help_commands(
             [
                 "/status - brief status",
-                "/details - status with versions and reasons",
+                "/info - status with versions and reasons",
                 "/full_status - all results of the checks as JSON",
                 "/log - log of latest events",
                 "/noemail - disable email reporting",
@@ -171,7 +171,7 @@ class ConnectionMonit:
         )
 
         status_handler = CommandHandler("status", self.bot_cmd_status)
-        details_handler = CommandHandler("details", self.bot_cmd_details)
+        info_handler = CommandHandler(["info", "details"], self.bot_cmd_info)
         full_status_handler = CommandHandler("full_status", self.bot_cmd_full_status)
         log_handler = CommandHandler("log", self.bot_cmd_log)
         noemail_handler = CommandHandler("noemail", self.bot_cmd_noemail)
@@ -185,7 +185,7 @@ class ConnectionMonit:
         self.notifier_telegram.add_handlers(
             [
                 status_handler,
-                details_handler,
+                info_handler,
                 full_status_handler,
                 log_handler,
                 noemail_handler,
@@ -291,8 +291,8 @@ class ConnectionMonit:
     async def bot_cmd_status(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         await self._reply_status("status", False, update, context)
 
-    async def bot_cmd_details(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
-        await self._reply_status("details", True, update, context)
+    async def bot_cmd_info(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        await self._reply_status("info", True, update, context)
 
     async def _reply_status(self, cmd, detailed, update: Update, context: ContextTypes.DEFAULT_TYPE):
         async with self.notifier_telegram.handler_helper(cmd, update, context) as hlp:

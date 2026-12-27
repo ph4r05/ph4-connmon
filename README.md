@@ -64,7 +64,7 @@ Optional:
 | Command | Shows |
 |---|---|
 | `/status` | one line per connection |
-| `/details` | also versions of the services and why a connection does not work |
+| `/info` | also versions of the services and why a connection does not work |
 | `/full_status` | all results of the checks as JSON |
 
 ```
@@ -87,7 +87,7 @@ Help:
 /stop - deregister
 /help - this list
 /status - brief status
-/details - status with versions and reasons
+/info - status with versions and reasons
 /full_status - all results of the checks as JSON
 /log - log of latest events
 /noemail - disable email reporting
